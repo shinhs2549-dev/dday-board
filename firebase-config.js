@@ -12,4 +12,4 @@ export const firebaseConfig = {
 export const OWNER_EMAIL = "shinhs2549@gmail.com";
 
 // 파이어베이스 → 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서의 "키 쌍" 값
-export const VAPID_KEY = "";
+export const VAPID_KEY = "BFaTaAi0VWoTguUZOp9ow4cz7nbtCmbfgog5mv0tz1AGit1pJl7f0kazWxBj43snAf8V3bNw4LjUJbrONJousJ0";
