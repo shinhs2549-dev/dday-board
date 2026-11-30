@@ -1,0 +1,26 @@
+name: 알림 보내기
+
+on:
+  schedule:
+    - cron: '20 23 * * *'   # 매일 08:20 (한국 시간)
+    - cron: '30 6 * * *'    # 매일 15:30 (한국 시간)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'morning(아침) 또는 evening(퇴근 전)'
+        required: true
+        default: 'morning'
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-save --no-package-lock firebase-admin@12
+      - run: node scripts/notify.mjs "${{ github.event.inputs.mode }}"
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SCHEDULE: ${{ github.event.schedule }}

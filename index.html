@@ -116,6 +116,7 @@ body{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bot
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 textarea{width:100%;min-height:180px;font:13px/1.45 ui-monospace,Menlo,monospace;padding:10px;border:1px solid var(--grey);background:var(--bg);color:var(--ink);border-radius:2px}
 .cal.warn{color:var(--red);border-color:var(--red)}
+#pushBtn.on{border-color:var(--ink)}
 </style>
 </head>
 <body>
@@ -128,7 +129,7 @@ textarea{width:100%;min-height:180px;font:13px/1.45 ui-monospace,Menlo,monospace
 <div id="app" hidden>
 <header class="band top"><div class="wrap">
   <div><h1>남은 일</h1><p class="sub" id="todayLbl"></p><p class="who"><span id="whoMail"></span><button type="button" id="logoutBtn">로그아웃</button></p></div>
-  <div class="btns"><a class="ghost link" href="https://calendar.google.com/calendar/r/month" target="_blank" rel="noopener">캘린더 열기 ↗</a><button class="ghost" id="calAll" type="button">모두 캘린더로 보내기</button><button class="add" id="addBtn" type="button">+ 할 일 추가</button></div>
+  <div class="btns"><button class="ghost" id="pushBtn" type="button">알림 받기</button><a class="ghost link" href="https://calendar.google.com/calendar/r/month" target="_blank" rel="noopener">캘린더 열기 ↗</a><button class="ghost" id="calAll" type="button">모두 캘린더로 보내기</button><button class="add" id="addBtn" type="button">+ 할 일 추가</button></div>
 </div></header>
 
 <section class="band stats" aria-label="요약"><div class="wrap" id="stats"></div></section>
@@ -172,10 +173,11 @@ textarea{width:100%;min-height:180px;font:13px/1.45 ui-monospace,Menlo,monospace
 <div class="toast" id="toast" hidden role="status"><span id="toastMsg"></span><button type="button" id="undoBtn">되돌리기</button></div>
 
 <script type="module">
-import { firebaseConfig, OWNER_EMAIL } from './firebase-config.js';
+import { firebaseConfig, OWNER_EMAIL, VAPID_KEY } from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, reauthenticateWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import { getMessaging, getToken as getPushToken, isSupported } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -392,6 +394,43 @@ $('#importBtn').addEventListener('click',async()=>{
   $('#io').value='';toast(n+'개를 가져왔어요');
 });
 
+/* ---------- 기기 알림 ---------- */
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function pushLabel(){
+  const b=$('#pushBtn');let on=false;try{on=localStorage.getItem('pushOn')==='1'}catch(e){}
+  const granted=('Notification' in window)&&Notification.permission==='granted';
+  b.classList.toggle('on',on&&granted);b.textContent=on&&granted?'알림 켜짐 ✓':'알림 받기';
+}
+async function sha(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+function deviceName(){const u=navigator.userAgent;return isIOS?'아이폰·아이패드':/Android/.test(u)?'안드로이드':/Windows/.test(u)?'윈도우 PC':/Mac/.test(u)?'맥':'기타'}
+async function registerPush(silent){
+  const reg=await navigator.serviceWorker.register('firebase-messaging-sw.js');
+  await navigator.serviceWorker.ready;
+  const token=await getPushToken(getMessaging(app),{vapidKey:VAPID_KEY,serviceWorkerRegistration:reg});
+  if(!token)throw {code:'no_token'};
+  const id=(await sha(token)).slice(0,40);
+  await setDoc(doc(db,'users',user.uid,'devices',id),{token,device:deviceName(),ua:navigator.userAgent.slice(0,200),updated:new Date().toISOString()});
+  try{localStorage.setItem('pushOn','1')}catch(e){}
+  pushLabel();
+  if(!silent)toast('이 기기로 알림을 보내요. 매일 아침 8:20 · 오후 3:30');
+}
+$('#pushBtn').addEventListener('click',async()=>{
+  if(isIOS&&!standalone){toast('아이폰은 Safari 공유 → "홈 화면에 추가" 한 뒤, 홈 화면의 앱에서 이 버튼을 눌러 주세요.');return}
+  if(!('Notification' in window)||!('serviceWorker' in navigator)){toast('이 브라우저는 알림을 지원하지 않아요.');return}
+  if(!VAPID_KEY){toast('알림 설정이 아직 덜 끝났어요(웹 푸시 키).');return}
+  let perm;try{perm=await Notification.requestPermission()}catch(e){perm=Notification.permission}
+  if(perm!=='granted'){toast('알림이 꺼져 있어요. 기기 설정에서 이 앱의 알림을 허용해 주세요.');pushLabel();return}
+  try{
+    if(!(await isSupported()))throw {code:'unsupported'};
+    $('#pushBtn').textContent='등록 중…';await registerPush(false);
+  }catch(e){console.warn('[dday] push',e);pushLabel();toast(e&&e.code==='unsupported'?'이 브라우저는 알림을 지원하지 않아요.':'알림 등록에 실패했어요. 잠시 후 다시 눌러 주세요.')}
+});
+async function refreshPush(){
+  try{if(VAPID_KEY&&localStorage.getItem('pushOn')==='1'&&('Notification' in window)&&Notification.permission==='granted'&&(await isSupported()))await registerPush(true)}catch(e){console.warn('[dday] push refresh',e)}
+  pushLabel();
+}
+
 /* ---------- 로그인 ---------- */
 const app=initializeApp(firebaseConfig);
 const auth=getAuth(app);
@@ -409,7 +448,7 @@ onAuthStateChanged(auth,u=>{
   if(!u){gate('할 일을 보려면 로그인해 주세요.',true);return}
   if(String(u.email||'').toLowerCase()!==String(OWNER_EMAIL).toLowerCase()){gate(u.email+' 계정으로는 열 수 없어요. 주인 계정으로 로그인해 주세요.',false,true);return}
   $('#whoMail').textContent=u.email;
-  $('#gate').hidden=true;$('#app').hidden=false;render();showNote('불러오는 중…');
+  $('#gate').hidden=true;$('#app').hidden=false;render();showNote('불러오는 중…');refreshPush();
   col=collection(db,'users',u.uid,'tasks');
   const timer=setTimeout(()=>showNote('저장소에 아직 연결되지 않았어요. 인터넷 연결을 확인해 주세요.'),10000);
   unsub=onSnapshot(col,{includeMetadataChanges:false},s=>{
