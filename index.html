@@ -14,7 +14,12 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112,800&text=D-%2B0123456789AY&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
 <style>
 /* VOICE: 교무수첩처럼 단정하고 사무적인 목소리, 꾸밈 없이 숫자가 말한다.
    IDEA: 역 출발 전광판 — 마감까지 남은 날이 시간표의 큰 숫자처럼 왼쪽에 걸린다.
@@ -24,10 +29,10 @@
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#0b0b0b,#f2f2f2);--grey:light-dark(#727272,#9c9c9c);--line:light-dark(#e3e3e3,#2a2a2a);--soft:light-dark(#f1f1f1,#1b1b1b);--red:light-dark(#e4002b,#ff4560);--card:light-dark(#fff,#161616)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Archivo","Noto Sans KR",system-ui,sans-serif;overflow-x:clip;word-break:keep-all}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;overflow-x:clip;word-break:keep-all}
 .band{padding:clamp(20px,3.4vw,44px) max(5vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
-.num{font-family:"Archivo","Noto Sans KR",sans-serif;font-stretch:112%;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.num{font-family:"Archivo",-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-stretch:112%;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .top{border-bottom:6px solid var(--ink);padding-bottom:18px}
 .top .wrap{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 24px}
 h1{margin:0;font-size:clamp(32px,5vw,48px);line-height:1.05;font-weight:700;text-wrap:balance}
@@ -174,10 +179,12 @@ textarea{width:100%;min-height:180px;font:13px/1.45 ui-monospace,Menlo,monospace
 
 <script type="module">
 import { firebaseConfig, OWNER_EMAIL, VAPID_KEY } from './firebase-config.js';
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, reauthenticateWithPopup, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { getMessaging, getToken as getPushToken, isSupported } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js';
+// 파이어베이스는 화면을 먼저 그린 뒤 불러온다 (아이폰에서 첫 화면이 늦게 뜨던 문제)
+const G='https://www.gstatic.com/firebasejs/10.12.2/';
+let initializeApp,getAuth,GoogleAuthProvider,signInWithPopup,reauthenticateWithPopup,onAuthStateChanged,signOut;
+let initializeFirestore,persistentLocalCache,persistentSingleTabManager,getFirestore,collection,doc,setDoc,deleteDoc,onSnapshot;
+let msgMod=null;const loadMsg=async()=>msgMod||(msgMod=await import(G+'firebase-messaging.js'));
+const CACHE='dday-cache-v1';
 
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -208,9 +215,11 @@ function nextDue(t){let n=advance(t,t.due),g=0;while(diff(n)<0&&g++<60)n=advance
 
 function showNote(m){$('#note').textContent=m}
 async function save(id,data){
+  if(!col){toast('아직 연결 중이에요. 잠시 후 다시 눌러 주세요.');return}
   try{await setDoc(doc(col,id),clean(data))}catch(e){showNote('저장하지 못했어요. 인터넷 연결을 확인해 주세요.')}
 }
 async function remove(id){
+  if(!col){toast('아직 연결 중이에요. 잠시 후 다시 눌러 주세요.');return}
   try{await deleteDoc(doc(col,id))}catch(e){showNote('지우지 못했어요. 인터넷 연결을 확인해 주세요.')}
 }
 function toast(msg,undo){
@@ -219,9 +228,8 @@ function toast(msg,undo){
 }
 
 /* ---------- 구글 캘린더 ---------- */
-const provider=new GoogleAuthProvider();
-provider.addScope(SCOPE);
-provider.setCustomParameters({login_hint:OWNER_EMAIL});
+let provider=null;
+function makeProvider(){provider=new GoogleAuthProvider();provider.addScope(SCOPE);provider.setCustomParameters({login_hint:OWNER_EMAIL})}
 function keepToken(r){
   const c=GoogleAuthProvider.credentialFromResult(r);
   if(c&&c.accessToken){calTok=c.accessToken;calExp=Date.now()+50*60000;try{sessionStorage.setItem('calTok',JSON.stringify({tok:calTok,exp:calExp}))}catch(e){}}
@@ -407,7 +415,8 @@ function deviceName(){const u=navigator.userAgent;return isIOS?'아이폰·아�
 async function registerPush(silent){
   const reg=await navigator.serviceWorker.register('firebase-messaging-sw.js');
   await navigator.serviceWorker.ready;
-  const token=await getPushToken(getMessaging(app),{vapidKey:VAPID_KEY,serviceWorkerRegistration:reg});
+  const M=await loadMsg();
+  const token=await M.getToken(M.getMessaging(app),{vapidKey:VAPID_KEY,serviceWorkerRegistration:reg});
   if(!token)throw {code:'no_token'};
   const id=(await sha(token)).slice(0,40);
   await setDoc(doc(db,'users',user.uid,'devices',id),{token,device:deviceName(),ua:navigator.userAgent.slice(0,200),updated:new Date().toISOString()});
@@ -422,46 +431,70 @@ $('#pushBtn').addEventListener('click',async()=>{
   let perm;try{perm=await Notification.requestPermission()}catch(e){perm=Notification.permission}
   if(perm!=='granted'){toast('알림이 꺼져 있어요. 기기 설정에서 이 앱의 알림을 허용해 주세요.');pushLabel();return}
   try{
-    if(!(await isSupported()))throw {code:'unsupported'};
+    if(!(await (await loadMsg()).isSupported()))throw {code:'unsupported'};
     $('#pushBtn').textContent='등록 중…';await registerPush(false);
   }catch(e){console.warn('[dday] push',e);pushLabel();toast(e&&e.code==='unsupported'?'이 브라우저는 알림을 지원하지 않아요.':'알림 등록에 실패했어요. 잠시 후 다시 눌러 주세요.')}
 });
 async function refreshPush(){
-  try{if(VAPID_KEY&&localStorage.getItem('pushOn')==='1'&&('Notification' in window)&&Notification.permission==='granted'&&(await isSupported()))await registerPush(true)}catch(e){console.warn('[dday] push refresh',e)}
+  try{
+    const last=Number(localStorage.getItem('pushTs')||0);
+    if(VAPID_KEY&&localStorage.getItem('pushOn')==='1'&&('Notification' in window)&&Notification.permission==='granted'&&Date.now()-last>864e5&&(await (await loadMsg()).isSupported())){await registerPush(true);localStorage.setItem('pushTs',String(Date.now()))}
+  }catch(e){console.warn('[dday] push refresh',e)}
   pushLabel();
 }
 
 /* ---------- 로그인 ---------- */
-const app=initializeApp(firebaseConfig);
-const auth=getAuth(app);
-const db=getFirestore(app);
+let app=null,auth=null,db=null;
 function gate(msg,showLogin,showSwap){$('#gate').hidden=false;$('#app').hidden=true;$('#gateMsg').textContent=msg;$('#loginBtn').hidden=!showLogin;$('#swapBtn').hidden=!showSwap}
-$('#swapBtn').addEventListener('click',()=>signOut(auth));
+$('#swapBtn').addEventListener('click',()=>{if(auth)signOut(auth)});
 $('#loginBtn').addEventListener('click',async()=>{
+  if(!auth)return;
   try{keepToken(await signInWithPopup(auth,provider))}
   catch(e){gate(e&&e.code==='auth/popup-blocked'?'팝업이 막혔어요. 팝업을 허용하고 다시 눌러 주세요.':e&&e.code==='auth/unauthorized-domain'?'이 주소가 파이어베이스 승인 도메인에 없어요. 설정 안내 3번을 확인해 주세요.':'로그인하지 못했어요. 다시 눌러 주세요.',true)}
 });
-$('#logoutBtn').addEventListener('click',()=>{try{sessionStorage.removeItem('calTok')}catch(e){}calTok=null;signOut(auth)});
-onAuthStateChanged(auth,u=>{
+$('#logoutBtn').addEventListener('click',()=>{try{sessionStorage.removeItem('calTok');localStorage.removeItem(CACHE)}catch(e){}calTok=null;if(auth)signOut(auth)});
+const onUser=u=>{
   if(unsub){unsub();unsub=null}
-  user=u;tasks=[];
-  if(!u){gate('할 일을 보려면 로그인해 주세요.',true);return}
+  user=u;col=null;
+  if(!u){tasks=[];try{localStorage.removeItem(CACHE)}catch(e){}gate('할 일을 보려면 로그인해 주세요.',true);return}
   if(String(u.email||'').toLowerCase()!==String(OWNER_EMAIL).toLowerCase()){gate(u.email+' 계정으로는 열 수 없어요. 주인 계정으로 로그인해 주세요.',false,true);return}
   $('#whoMail').textContent=u.email;
-  $('#gate').hidden=true;$('#app').hidden=false;render();showNote('불러오는 중…');refreshPush();
+  $('#gate').hidden=true;$('#app').hidden=false;render();if(!tasks.length)showNote('불러오는 중…');setTimeout(refreshPush,4000);
   col=collection(db,'users',u.uid,'tasks');
   const timer=setTimeout(()=>showNote('저장소에 아직 연결되지 않았어요. 인터넷 연결을 확인해 주세요.'),10000);
   unsub=onSnapshot(col,{includeMetadataChanges:false},s=>{
     clearTimeout(timer);showNote('');
     tasks=s.docs.map(d=>({...clean(d.data()||{}),id:d.id})).filter(valid);render();
+    try{localStorage.setItem(CACHE,JSON.stringify({email:u.email,tasks}))}catch(e){}
   },e=>{clearTimeout(timer);showNote(e&&e.code==='permission-denied'?'저장소 권한이 없어요. 설정 안내 4번의 규칙을 확인해 주세요.':'저장소를 읽지 못했어요. 새로 고쳐 주세요.')});
-});
+};
+
+/* ---------- 시작: 지난번 목록을 바로 보여 주고, 그 사이 파이어베이스 연결 ---------- */
+try{
+  const c=JSON.parse(localStorage.getItem(CACHE)||'null');
+  if(c&&Array.isArray(c.tasks)&&String(c.email||'').toLowerCase()===String(OWNER_EMAIL).toLowerCase()){
+    tasks=c.tasks.map(t=>({...clean(t),id:String(t.id)})).filter(valid);
+    $('#whoMail').textContent=c.email;$('#gate').hidden=true;$('#app').hidden=false;render();showNote('최신 내용 불러오는 중…');
+  }
+}catch(e){}
+(async()=>{
+  try{
+    const [A,Au,F]=await Promise.all([import(G+'firebase-app.js'),import(G+'firebase-auth.js'),import(G+'firebase-firestore.js')]);
+    ({initializeApp}=A);
+    ({getAuth,GoogleAuthProvider,signInWithPopup,reauthenticateWithPopup,onAuthStateChanged,signOut}=Au);
+    ({initializeFirestore,persistentLocalCache,persistentSingleTabManager,getFirestore,collection,doc,setDoc,deleteDoc,onSnapshot}=F);
+    app=initializeApp(firebaseConfig);auth=getAuth(app);
+    try{db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentSingleTabManager()})})}catch(e){db=getFirestore(app)}
+    makeProvider();
+    onAuthStateChanged(auth,onUser);
+  }catch(e){console.warn('[dday] boot',e);showNote('연결하지 못했어요. 인터넷 연결을 확인하고 새로 고쳐 주세요.');if($('#app').hidden)gate('연결하지 못했어요. 인터넷 연결을 확인해 주세요.',false)}
+})();
 setInterval(()=>{if(user)render()},600000);
 
 /* ---------- 새 버전 자동 반영 (아이폰 홈 화면 앱엔 새로 고침 버튼이 없어서) ---------- */
 const freshUrl=()=>location.pathname+'?v='+Date.now();
 async function pageHash(){try{const t=await fetch('index.html?nc='+Date.now(),{cache:'no-store'}).then(r=>r.text());return await sha(t)}catch(e){return null}}
-let baseHash=null;pageHash().then(h=>{baseHash=h});
+let baseHash=null;setTimeout(()=>pageHash().then(h=>{baseHash=h}),5000);
 async function checkUpdate(){
   if(!baseHash)return;
   const h=await pageHash();
