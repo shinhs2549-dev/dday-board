@@ -188,7 +188,7 @@ const WD='일월화수목금토';
 const fmt=s=>{const d=parse(s);return (d.getMonth()+1)+'/'+d.getDate()+'('+WD[d.getDay()]+')'};
 const SPAN=21, SCOPE='https://www.googleapis.com/auth/calendar.events', API='https://www.googleapis.com/calendar/v3/calendars/primary/events';
 let tasks=[],editing=null,undoFn=null,toastT=0,calBusy=new Set(),col=null,unsub=null,user=null;
-let calTok=null,calExp=0;
+let calTok=null,calExp=0,forceConsent=false;
 try{const s=JSON.parse(sessionStorage.getItem('calTok')||'null');if(s&&s.exp>Date.now()){calTok=s.tok;calExp=s.exp}}catch(e){}
 
 const valid=t=>t&&typeof t.title==='string'&&t.title.trim()&&/^\d{4}-\d{2}-\d{2}$/.test(String(t.due||''));
@@ -213,7 +213,7 @@ async function remove(id){
 }
 function toast(msg,undo){
   $('#toastMsg').textContent=msg;undoFn=undo||null;$('#undoBtn').hidden=!undo;$('#toast').hidden=false;
-  clearTimeout(toastT);toastT=setTimeout(()=>{$('#toast').hidden=true;undoFn=null},6000);
+  clearTimeout(toastT);toastT=setTimeout(()=>{$('#toast').hidden=true;undoFn=null},msg.length>40?12000:6000);
 }
 
 /* ---------- 구글 캘린더 ---------- */
@@ -227,7 +227,9 @@ function keepToken(r){
 async function getToken(interactive){
   if(calTok&&Date.now()<calExp)return calTok;
   if(!interactive)throw {code:'need_click'};
+  provider.setCustomParameters(forceConsent?{login_hint:OWNER_EMAIL,prompt:'consent'}:{login_hint:OWNER_EMAIL});
   keepToken(await reauthenticateWithPopup(user,provider));
+  forceConsent=false;
   if(!calTok)throw {code:'auth'};
   return calTok;
 }
@@ -236,7 +238,14 @@ async function gcal(method,path,body,interactive){
   const r=await fetch(API+path,{method,headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   if(r.status===401){calTok=null;calExp=0;try{sessionStorage.removeItem('calTok')}catch(e){}throw {code:'need_click'}}
   if(r.status===404||r.status===410)throw {code:'gone'};
-  if(!r.ok)throw {code:'http',status:r.status};
+  if(!r.ok){
+    let j=null;try{j=await r.json()}catch(e){}
+    const er=(j&&j.error)||{},reason=String(((er.errors||[])[0]||{}).reason||'')+' '+String(er.status||'')+' '+String(er.message||'')+' '+JSON.stringify(er.details||'');
+    console.warn('[dday] calendar error',r.status,reason);
+    if(r.status===403&&/insufficient|SCOPE/i.test(reason)){calTok=null;calExp=0;forceConsent=true;try{sessionStorage.removeItem('calTok')}catch(e){}throw {code:'scope'}}
+    if(/accessNotConfigured|SERVICE_DISABLED|has not been used/i.test(reason))throw {code:'api_off'};
+    throw {code:'http',status:r.status,msg:String(er.message||'')};
+  }
   return method==='DELETE'?null:r.json();
 }
 function calMsg(e){
@@ -244,7 +253,9 @@ function calMsg(e){
   if(c==='need_click')return '캘린더 로그인이 만료됐어요. "캘린더 ↻" 버튼을 눌러 주세요.';
   if(c==='auth/popup-blocked')return '팝업이 막혔어요. 브라우저에서 팝업을 허용해 주세요.';
   if(c==='auth/popup-closed-by-user'||c==='auth/cancelled-popup-request')return '캘린더 로그인을 닫았어요. 다시 눌러 주세요.';
-  if(c==='http'&&e.status===403)return '구글 캘린더 API가 꺼져 있거나 권한이 없어요. 설정 안내 5~6번을 확인해 주세요.';
+  if(c==='scope')return '캘린더 권한이 허용되지 않았어요. 버튼을 다시 누르면 구글 창이 떠요. "모든 캘린더의 일정 보기 및 수정"에 꼭 체크해 주세요.';
+  if(c==='api_off')return '구글 캘린더 API가 꺼져 있어요. README 4번(Google Calendar API 사용)을 확인해 주세요.';
+  if(c==='http')return '캘린더 오류('+e.status+'): '+(e.msg||'잠시 후 다시 눌러 주세요.');
   return '캘린더에 보내지 못했어요. 잠시 후 다시 눌러 주세요.';
 }
 function evBody(t){
