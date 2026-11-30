@@ -128,7 +128,7 @@ textarea{width:100%;min-height:180px;font:13px/1.45 ui-monospace,Menlo,monospace
 
 <div id="app" hidden>
 <header class="band top"><div class="wrap">
-  <div><h1>남은 일</h1><p class="sub" id="todayLbl"></p><p class="who"><span id="whoMail"></span><button type="button" id="logoutBtn">로그아웃</button></p></div>
+  <div><h1>남은 일</h1><p class="sub" id="todayLbl"></p><p class="who"><span id="whoMail"></span><button type="button" id="reloadBtn">새로 고침</button><button type="button" id="logoutBtn">로그아웃</button></p></div>
   <div class="btns"><button class="ghost" id="pushBtn" type="button">알림 받기</button><a class="ghost link" href="https://calendar.google.com/calendar/r/month" target="_blank" rel="noopener">캘린더 열기 ↗</a><button class="ghost" id="calAll" type="button">모두 캘린더로 보내기</button><button class="add" id="addBtn" type="button">+ 할 일 추가</button></div>
 </div></header>
 
@@ -457,6 +457,18 @@ onAuthStateChanged(auth,u=>{
   },e=>{clearTimeout(timer);showNote(e&&e.code==='permission-denied'?'저장소 권한이 없어요. 설정 안내 4번의 규칙을 확인해 주세요.':'저장소를 읽지 못했어요. 새로 고쳐 주세요.')});
 });
 setInterval(()=>{if(user)render()},600000);
+
+/* ---------- 새 버전 자동 반영 (아이폰 홈 화면 앱엔 새로 고침 버튼이 없어서) ---------- */
+const freshUrl=()=>location.pathname+'?v='+Date.now();
+async function pageHash(){try{const t=await fetch('index.html?nc='+Date.now(),{cache:'no-store'}).then(r=>r.text());return await sha(t)}catch(e){return null}}
+let baseHash=null;pageHash().then(h=>{baseHash=h});
+async function checkUpdate(){
+  if(!baseHash)return;
+  const h=await pageHash();
+  if(h&&h!==baseHash&&$('#sheet').hidden)location.replace(freshUrl());
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkUpdate();if(user)render()}});
+$('#reloadBtn').addEventListener('click',()=>location.replace(freshUrl()));
 </script>
 </body>
 </html>
